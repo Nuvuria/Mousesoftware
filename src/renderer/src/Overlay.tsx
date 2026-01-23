@@ -11,11 +11,23 @@ type OverlayConfig = {
     opacity: number
 }
 
+type FeatureInfo = {
+    enabled: boolean
+    showInOverlay?: boolean
+}
+
 type FeatureStatus = {
-    double: boolean
-    rapidfire: boolean
-    rightshooter: boolean
-    scroll: boolean
+    double: FeatureInfo
+    rapidfire: FeatureInfo
+    rightshooter: FeatureInfo
+    scroll: FeatureInfo
+}
+
+type Macro = {
+    id: string
+    name: string
+    enabled: boolean
+    color?: string
 }
 
 const Overlay = () => {
@@ -26,11 +38,13 @@ const Overlay = () => {
   })
 
   const [features, setFeatures] = useState<FeatureStatus>({
-      double: false,
-      rapidfire: false,
-      rightshooter: false,
-      scroll: false
+      double: { enabled: false, showInOverlay: true },
+      rapidfire: { enabled: false, showInOverlay: true },
+      rightshooter: { enabled: false, showInOverlay: true },
+      scroll: { enabled: false, showInOverlay: true }
   })
+
+  const [macros, setMacros] = useState<Macro[]>([])
 
   useEffect(() => {
       // Force body background to be transparent for overlay
@@ -40,17 +54,28 @@ const Overlay = () => {
       // Listen for updates from main process
       const removeOverlayListener = window.electron.ipcRenderer.on('overlay-update', (_, data) => {
           if (data.config) setConfig(data.config)
-          if (data.features) setFeatures(data.features)
+          if (data.features) {
+             setFeatures({
+                 double: { enabled: data.features.double.enabled, showInOverlay: data.features.double.showInOverlay },
+                 rapidfire: { enabled: data.features.rapidfire.enabled, showInOverlay: data.features.rapidfire.showInOverlay },
+                 rightshooter: { enabled: data.features.rightshooter.enabled, showInOverlay: data.features.rightshooter.showInOverlay },
+                 scroll: { enabled: data.features.scroll.enabled, showInOverlay: data.features.scroll.showInOverlay }
+             })
+          }
+          if (data.macros) setMacros(data.macros)
       })
 
       // Listen for global state updates (hotkeys, etc)
       const removeStateListener = window.electron.ipcRenderer.on('state-update', (_, state) => {
           setFeatures({
-              double: state.features.double.enabled,
-              rapidfire: state.features.rapidfire.enabled,
-              rightshooter: state.features.rightshooter.enabled,
-              scroll: state.features.scroll.enabled
+              double: { enabled: state.features.double.enabled, showInOverlay: state.features.double.showInOverlay },
+              rapidfire: { enabled: state.features.rapidfire.enabled, showInOverlay: state.features.rapidfire.showInOverlay },
+              rightshooter: { enabled: state.features.rightshooter.enabled, showInOverlay: state.features.rightshooter.showInOverlay },
+              scroll: { enabled: state.features.scroll.enabled, showInOverlay: state.features.scroll.showInOverlay }
           })
+          if (state.macros) {
+              setMacros(state.macros.filter((m: any) => m.showInOverlay !== false))
+          }
       })
 
       // Request initial state
@@ -88,10 +113,24 @@ const Overlay = () => {
         }}
     >
         <div className="space-y-1">
-            <FeatureItem name="DOUBLE CLICK" active={features.double} color="text-emerald-500" />
-            <FeatureItem name="RAPID FIRE" active={features.rapidfire} color="text-rose-500" />
-            <FeatureItem name="RIGHT MACRO" active={features.rightshooter} color="text-cyan-500" />
-            <FeatureItem name="AUTO PING" active={features.scroll} color="text-yellow-500" />
+            {(features.double.showInOverlay ?? true) && <FeatureItem name="DOUBLE CLICK" active={features.double.enabled} color="text-emerald-500" />}
+            {(features.rapidfire.showInOverlay ?? true) && <FeatureItem name="RAPID FIRE" active={features.rapidfire.enabled} color="text-rose-500" />}
+            {(features.rightshooter.showInOverlay ?? true) && <FeatureItem name="RIGHT MACRO" active={features.rightshooter.enabled} color="text-cyan-500" />}
+            {(features.scroll.showInOverlay ?? true) && <FeatureItem name="AUTO PING" active={features.scroll.enabled} color="text-yellow-500" />}
+            
+            {/* User Macros */}
+            {macros.length > 0 && (
+                <div className="pt-1 mt-1 border-t border-white/10 space-y-1">
+                    {macros.map(macro => (
+                        <FeatureItem 
+                            key={macro.id} 
+                            name={macro.name} 
+                            active={macro.enabled} 
+                            color={macro.color || "text-purple-500"} 
+                        />
+                    ))}
+                </div>
+            )}
         </div>
     </div>
   )

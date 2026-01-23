@@ -163,10 +163,24 @@ function createWindow(): void {
   }
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
-app.whenReady().then(async () => {
+const gotTheLock = app.requestSingleInstanceLock()
+
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    // Someone tried to run a second instance, we should focus our window.
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+
+  // This method will be called when Electron has finished
+  // initialization and is ready to create browser windows.
+  // Some APIs can only be used after this event occurs.
+  app.whenReady().then(async () => {
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.nuvuria.el2111')
 
@@ -175,7 +189,7 @@ app.whenReady().then(async () => {
   if (saved) {
       // @ts-ignore
       appConfig = saved
-      updateEngineConfig({ active: saved.active, features: saved.features })
+      updateEngineConfig({ active: saved.active, features: saved.features, macros: saved.macros || [] })
   }
 
   // Setup Tray
@@ -243,7 +257,8 @@ app.whenReady().then(async () => {
               rapidfire: state.features.rapidfire.enabled,
               rightshooter: state.features.rightshooter.enabled,
               scroll: state.features.scroll.enabled
-          }
+          },
+          macros: state.macros?.filter(m => m.showInOverlay !== false) || []
       })
   })
 
@@ -255,6 +270,8 @@ app.whenReady().then(async () => {
     if (appConfig) {
         appConfig.features = config.features
         appConfig.active = config.active
+        // @ts-ignore
+        appConfig.macros = config.macros || []
         saveConfig(appConfig)
     }
 
@@ -265,11 +282,13 @@ app.whenReady().then(async () => {
     if (overlayWindow) {
          overlayWindow.webContents.send('overlay-update', {
              features: {
-                double: config.features.double.enabled,
-                rapidfire: config.features.rapidfire.enabled,
-                rightshooter: config.features.rightshooter.enabled,
-                scroll: config.features.scroll.enabled
-             }
+                double: { enabled: config.features.double.enabled, showInOverlay: config.features.double.showInOverlay },
+                rapidfire: { enabled: config.features.rapidfire.enabled, showInOverlay: config.features.rapidfire.showInOverlay },
+                rightshooter: { enabled: config.features.rightshooter.enabled, showInOverlay: config.features.rightshooter.showInOverlay },
+                scroll: { enabled: config.features.scroll.enabled, showInOverlay: config.features.scroll.showInOverlay }
+             },
+             // @ts-ignore
+             macros: config.macros?.filter(m => m.showInOverlay !== false) || []
          })
     }
   })
@@ -330,6 +349,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

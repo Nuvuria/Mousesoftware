@@ -5,22 +5,54 @@ import koffi from 'koffi'
 const user32 = koffi.load('user32.dll')
 
 const GetAsyncKeyState = user32.func('short GetAsyncKeyState(int vKey)')
-const mouse_event = user32.func('void mouse_event(uint32 dwFlags, uint32 dx, uint32 dy, uint32 dwData, ulong dwExtraInfo)')
+const mouse_event = user32.func('void mouse_event(uint32 dwFlags, uint32 dx, uint32 dy, uint32 dwData, size_t dwExtraInfo)')
 
 const VK_LBUTTON = 0x01
 const VK_RBUTTON = 0x02
 const VK_MBUTTON = 0x04
+const VK_XBUTTON1 = 0x05
+const VK_XBUTTON2 = 0x06
 
 const MOUSEEVENTF_LEFTDOWN = 0x0002
 const MOUSEEVENTF_LEFTUP = 0x0004
+const MOUSEEVENTF_RIGHTDOWN = 0x0008
+const MOUSEEVENTF_RIGHTUP = 0x0010
 const MOUSEEVENTF_MIDDLEDOWN = 0x0020
 const MOUSEEVENTF_MIDDLEUP = 0x0040
 
 // --- Types ---
+export type MacroActionType = 'mouse' | 'delay'
+
+export type MacroAction = {
+  id: string
+  type: MacroActionType
+  // For mouse
+  button?: 'left' | 'right' | 'middle'
+  action?: 'click' | 'down' | 'up'
+  // For delay
+  duration?: number
+}
+
+export type Macro = {
+  id: string
+  name: string
+  triggerButton: 'left' | 'right' | 'middle' | 'side1' | 'side2'
+  actions: MacroAction[]
+  enabled: boolean
+  loopCount?: number
+  loopDelay?: number
+  showInOverlay?: boolean
+  color?: string
+}
+
+// ...
+
 type FeatureConfig = {
   enabled: boolean
   params: Record<string, number>
   hotkey: string
+  triggerButton?: 'left' | 'right' | 'middle'
+  showInOverlay?: boolean
 }
 
 type AppState = {
@@ -31,6 +63,7 @@ type AppState = {
     rapidfire: FeatureConfig
     rightshooter: FeatureConfig
   }
+  macros: Macro[]
 }
 
 // --- Win32 API Stub (Safe Mode) ---
@@ -66,34 +99,117 @@ let onStatusChange: ((status: DeviceStatus) => void) | null = null
 let currentState: AppState = {
   active: true,
   features: {
-    scroll: { enabled: false, params: { interval: 4 }, hotkey: 'F3' },
+    scroll: { enabled: false, params: { interval: 4 }, hotkey: 'F3', triggerButton: 'left' },
     double: { enabled: false, params: { delay: 50 }, hotkey: 'F1' },
     rapidfire: { enabled: false, params: { delay: 100, shots: 10 }, hotkey: 'F4' },
     rightshooter: { enabled: false, params: { shots: 3, delay: 50 }, hotkey: 'F5' }
-  }
+  },
+  macros: []
 }
 
 let device: HID.HID | null = null
 
 // --- Logic ---
 
+let isExecutingMacro = false
+
+async function executeMacro(macro: Macro) {
+  if (isExecutingMacro) return
+  isExecutingMacro = true
+  
+  const loops = (macro.loopCount && macro.loopCount > 0) ? macro.loopCount : 1
+
+  try {
+    for (let i = 0; i < loops; i++) {
+        if (!currentState.active) break
+
+        for (const act of macro.actions) {
+          if (!currentState.active) break
+          
+          if (act.type === 'delay') {
+            await sleep(act.duration || 10)
+          } else if (act.type === 'mouse') {
+             let down = 0
+             let up = 0
+             
+             if (act.button === 'left') {
+                down = MOUSEEVENTF_LEFTDOWN
+                up = MOUSEEVENTF_LEFTUP
+             } else if (act.button === 'right') {
+                down = MOUSEEVENTF_RIGHTDOWN
+                up = MOUSEEVENTF_RIGHTUP
+             } else if (act.button === 'middle') {
+                down = MOUSEEVENTF_MIDDLEDOWN
+                up = MOUSEEVENTF_MIDDLEUP
+             }
+
+             if (down && up) {
+                 if (act.action === 'click') {
+                     sendMouse(down)
+                     await sleep(randomDelay())
+                     sendMouse(up)
+                 } else if (act.action === 'down') {
+                     sendMouse(down)
+                 } else if (act.action === 'up') {
+                     sendMouse(up)
+                 }
+             }
+          }
+        }
+        
+        // Small delay between loops to prevent freezing if no delay in macro
+        if (loops > 1) await sleep(10)
+    }
+  } catch (e) {
+      console.error('Error executing macro:', e)
+  } finally {
+    isExecutingMacro = false
+  }
+}
+
+async function triggerAutoPing(): Promise<void> {
+  if (isAutoPinging) return
+  isAutoPinging = true
+  
+  try {
+    const pings = currentState.features.scroll.params.pings || 1
+    // Use dynamic delay or fixed? Preserving existing logic logic with checks
+    
+    for (let i = 0; i < pings; i++) {
+      if (!currentState.active || !currentState.features.scroll.enabled) break
+      
+      if (i > 0) await sleep(randomDelay() + 40)
+      else await sleep(50)
+      
+      sendClick(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP)
+    }
+  } finally {
+    // Small buffer to ensure polling doesn't catch the tail of the event
+    setTimeout(() => { isAutoPinging = false }, 50)
+  }
+}
+
 function triggerFire(): void {
   sendClick(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
   
-  if (currentState.features.scroll.enabled) {
+  if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton !== 'right') {
     scrollClickCounter++
     const interval = currentState.features.scroll.params.interval || 4
     if (scrollClickCounter >= interval) {
        scrollClickCounter = 0
-       setTimeout(() => {
-          sendClick(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP)
-       }, 50)
+       triggerAutoPing()
     }
   }
 }
 
 function handleLeftDown(): void {
   if (!currentState.active) return
+
+  const macro = currentState.macros.find(m => m.enabled && m.triggerButton === 'left')
+  if (macro) {
+      executeMacro(macro)
+      return
+  }
 
   if (currentState.features.rapidfire.enabled) {
       if (isRapidFiring || rapidFireCooldown) return
@@ -145,7 +261,9 @@ function handleLeftDown(): void {
             await sleep(randomDelay() + 20)
             sendMouse(MOUSEEVENTF_LEFTUP)
             
-            if (currentState.features.scroll.enabled) scrollClickCounter++
+            if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton !== 'right') {
+                scrollClickCounter++
+            }
 
           } finally {
             setTimeout(() => { isBursting = false }, 50)
@@ -153,7 +271,7 @@ function handleLeftDown(): void {
       }, delay)
   }
 
-  if (currentState.features.scroll.enabled) {
+  if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton !== 'right') {
     scrollClickCounter++
     const interval = currentState.features.scroll.params.interval || 4
     if (scrollClickCounter >= interval) {
@@ -173,6 +291,12 @@ let rightShooterInterval: NodeJS.Timeout | null = null
 function handleRightDown(): void {
   if (!currentState.active) return
   
+  const macro = currentState.macros.find(m => m.enabled && m.triggerButton === 'right')
+  if (macro) {
+      executeMacro(macro)
+      return
+  }
+
   if (currentState.features.rightshooter.enabled) {
       if (rightShooterInterval) clearInterval(rightShooterInterval)
 
@@ -196,9 +320,21 @@ function handleRightDown(): void {
           sendClick(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
           count++
           
-          if (currentState.features.scroll.enabled) scrollClickCounter++
-
+          if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton !== 'right') {
+             scrollClickCounter++
+          }
+          
       }, delay)
+  }
+
+  // Right click trigger for Scroll (Auto Ping)
+  if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton === 'right') {
+    scrollClickCounter++
+    const interval = currentState.features.scroll.params.interval || 4
+    if (scrollClickCounter >= interval) {
+       scrollClickCounter = 0
+       triggerAutoPing()
+    }
   }
 }
 
@@ -253,10 +389,34 @@ export function updateEngineConfig(state: AppState): void {
   if (currentState.features.rightshooter.enabled && !state.features.rightshooter.enabled) stopFeature('rightshooter')
   if (currentState.features.scroll.enabled && !state.features.scroll.enabled) stopFeature('scroll')
   
-  currentState = state
+  currentState = {
+    ...state,
+    macros: state.macros || []
+  }
 }
 
-function handleMiddleDown(): void {}
+function handleMiddleDown(): void {
+  if (!currentState.active) return
+  
+  // If we are currently auto-pinging (simulated middle clicks), ignore this trigger to avoid recursion/loops
+  if (isAutoPinging) return
+
+  const macro = currentState.macros.find(m => m.enabled && m.triggerButton === 'middle')
+  if (macro) {
+      executeMacro(macro)
+      return
+  }
+
+  // Auto Ping (Scroll) Trigger via Middle Button
+  if (currentState.features.scroll.enabled && currentState.features.scroll.triggerButton === 'middle') {
+    scrollClickCounter++
+    const interval = currentState.features.scroll.params.interval || 4
+    if (scrollClickCounter >= interval) {
+       scrollClickCounter = 0
+       triggerAutoPing()
+    }
+  }
+}
 function handleMiddleUp(): void {}
 
 // --- Device Connection ---
@@ -400,6 +560,8 @@ function tryConnectDevice(): void {
 let lastLeft = false
 let lastRight = false
 let lastMiddle = false
+let lastSide1 = false
+let lastSide2 = false
 let lastBurstTime = 0
 let isBursting = false
 let isRapidFiring = false
@@ -407,8 +569,9 @@ let rapidFireShotsPending = 0
 let rapidFireInterval: NodeJS.Timeout | null = null
 let rapidFireCooldown = false
 let scrollClickCounter = 0
+let isAutoPinging = false
 
-function updateButtonState(left: boolean, right: boolean, middle: boolean): void {
+function updateButtonState(left: boolean, right: boolean, middle: boolean, side1: boolean = false, side2: boolean = false): void {
   if (isBursting) return
 
   if (left && !lastLeft) handleLeftDown()
@@ -419,9 +582,27 @@ function updateButtonState(left: boolean, right: boolean, middle: boolean): void
   if (middle && !lastMiddle) handleMiddleDown()
   if (!middle && lastMiddle) handleMiddleUp()
 
+  if (side1 && !lastSide1) handleSide1Down()
+  
+  if (side2 && !lastSide2) handleSide2Down()
+
   lastLeft = left
   lastRight = right
   lastMiddle = middle
+  lastSide1 = side1
+  lastSide2 = side2
+}
+
+function handleSide1Down(): void {
+  if (!currentState.active) return
+  const macro = currentState.macros.find(m => m.enabled && m.triggerButton === 'side1')
+  if (macro) executeMacro(macro)
+}
+
+function handleSide2Down(): void {
+  if (!currentState.active) return
+  const macro = currentState.macros.find(m => m.enabled && m.triggerButton === 'side2')
+  if (macro) executeMacro(macro)
 }
 
 // --- Polling Fallback ---
@@ -447,7 +628,14 @@ export function startPolling(): void {
             const mBtn = GetAsyncKeyState(VK_MBUTTON)
             const middleDown = (mBtn & 0x8000) !== 0
 
-            updateButtonState(leftDown, rightDown, middleDown)
+            // Check Side Buttons
+            const x1Btn = GetAsyncKeyState(VK_XBUTTON1)
+            const side1Down = (x1Btn & 0x8000) !== 0
+
+            const x2Btn = GetAsyncKeyState(VK_XBUTTON2)
+            const side2Down = (x2Btn & 0x8000) !== 0
+
+            updateButtonState(leftDown, rightDown, middleDown, side1Down, side2Down)
 
         } catch (e) {
             console.error('[Polling] Error reading mouse state:', e)
@@ -465,12 +653,15 @@ export function stopPolling(): void {
 
 export function initEngine(statusCallback: (status: DeviceStatus) => void): void {
   onStatusChange = statusCallback
-  // tryConnectDevice() <--- Removed auto-connect per user request
+  
+  tryConnectDevice()
 
   if (device) {
      statusCallback('connected')
   } else {
-     statusCallback('disconnected')
+     console.log('[Init] No specific device found, starting polling mode...')
+     startPolling()
+     statusCallback('fallback')
   }
 
   setInterval(checkDevicePresence, 2000)
