@@ -1,0 +1,71 @@
+appId: com.nuvuria.el2111
+productName: Nuvuria 1.1 EL-2111
+directories:
+  output: dist_v2.0_final
+  buildResources: build
+files:
+  - out/**
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!server/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!dist_*'
+  - resources/**
+
+asarUnpack:
+  - resources/**
+
+win:
+  executableName: NuvuriaEL2111
+  requestedExecutionLevel: requireAdministrator
+  target: nsis
+  icon: build/icon.png
+  verifyUpdateCodeSignature: false
+  forceCodeSigning: false
+
+nsis:
+  include: build/installer.nsh
+  artifactName: Nuvuria-2.0-EL2111-Setup-${version}.${ext}
+  shortcutName: Nuvuria 1.2 EL-2111
+  uninstallDisplayName: Nuvuria 1.2 EL-2111
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  allowToChangeInstallationDirectory: true
+  oneClick: false
+  perMachine: true
+  displayLanguageSelector: true
+  installerLanguages:
+    - pt_BR
+    - en_US
+
+mac:
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    - NSCameraUsageDescription: Application requests access to the device's camera.
+    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
+    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
+    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+  notarize: false
+
+dmg:
+  artifactName: ${name}-${version}.${ext}
+
+linux:
+  target:
+    - AppImage
+    - snap
+    - deb
+  maintainer: electronjs.org
+  category: Utility
+
+appImage:
+  artifactName: ${name}-${version}.${ext}
+
+npmRebuild: false
+publish:
+  provider: generic
+  url: https://example.com/auto-updates
